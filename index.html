@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Portfolio Character</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1424; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0x1b1424, 6, 14);
+
+const camera = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.1, 100);
+camera.position.set(0, 1.4, 4.2);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+
+// Cinematic lighting: warm key, cool rim, soft fill
+scene.add(new THREE.HemisphereLight(0xffd6e8, 0x2a1d33, 0.6));
+const key = new THREE.DirectionalLight(0xfff1e0, 2.2);
+key.position.set(2, 3, 3);
+key.castShadow = true;
+scene.add(key);
+const rim = new THREE.DirectionalLight(0x9ec8ff, 1.6);
+rim.position.set(-3, 2, -2);
+scene.add(rim);
+
+const floor = new THREE.Mesh(
+  new THREE.CircleGeometry(3, 64),
+  new THREE.ShadowMaterial({ opacity: 0.35 })
+);
+floor.rotation.x = -Math.PI / 2;
+floor.receiveShadow = true;
+scene.add(floor);
+
+let character, mixer, blinkMeshes = [], blinkIndex = -1;
+const clock = new THREE.Clock();
+const pointer = { x: 0, y: 0 };
+
+new GLTFLoader().load('models/character.glb', (gltf) => {
+  character = gltf.scene;
+  character.traverse((o) => {
+    if (o.isMesh) {
+      o.castShadow = true;
+      // Find a mesh with a "blink" morph target (Ready Player Me uses eyesClosed)
+      if (o.morphTargetDictionary) {
+        const idx = o.morphTargetDictionary['eyesClosed'] ?? o.morphTargetDictionary['blink'];
+        if (idx !== undefined) { blinkMeshes.push(o); blinkIndex = idx; }
+      }
+    }
+  });
+  scene.add(character);
+
+  if (gltf.animations.length) {
+    mixer = new THREE.AnimationMixer(character);
+    mixer.clipAction(gltf.animations[0]).play();
+  }
+}, undefined, (err) => console.error('Model failed to load:', err));
+
+addEventListener('pointermove', (e) => {
+  pointer.x = (e.clientX / innerWidth) * 2 - 1;
+  pointer.y = (e.clientY / innerHeight) * 2 - 1;
+});
+
+// Random natural blink every 2–6 seconds
+let nextBlink = 2, blinkT = -1;
+function updateBlink(t) {
+  if (t > nextBlink && blinkT < 0) blinkT = 0;
+  if (blinkT >= 0) {
+    blinkT += 1 / 60;
+    const v = Math.sin(Math.min(blinkT / 0.15, 1) * Math.PI); // quick close and open
+    blinkMeshes.forEach((m) => (m.morphTargetInfluences[blinkIndex] = v));
+    if (blinkT > 0.15) {
+      blinkT = -1;
+      nextBlink = t + 2 + Math.random() * 4;
+      blinkMeshes.forEach((m) => (m.morphTargetInfluences[blinkIndex] = 0));
+    }
+  }
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = clock.getDelta();
+  const t = clock.elapsedTime;
+
+  if (mixer) mixer.update(dt);
+
+  if (character) {
+    // Gentle idle sway plus cursor-follow head turn
+    character.rotation.y += ((pointer.x * 0.35) + Math.sin(t * 0.8) * 0.05 - character.rotation.y) * 0.05;
+    character.rotation.x += ((pointer.y * 0.12) - character.rotation.x) * 0.05;
+    character.position.y = Math.sin(t * 1.2) * 0.01;
+  }
+
+  updateBlink(t);
+  renderer.render(scene, camera);
+}
+animate();
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>
